@@ -16,11 +16,6 @@
 
 package com.ritense.valtimoplugins.cloudevent.plugin
 
-import com.fasterxml.jackson.core.JsonProcessingException
-import com.fasterxml.jackson.databind.JsonNode
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ContainerNode
-import com.fasterxml.jackson.module.kotlin.convertValue
 import com.ritense.outbox.OutboxService
 import com.ritense.plugin.annotation.Plugin
 import com.ritense.plugin.annotation.PluginAction
@@ -32,6 +27,11 @@ import com.ritense.processlink.domain.ActivityTypeWithEventName.RECEIVE_TASK_END
 import com.ritense.processlink.domain.ActivityTypeWithEventName.SEND_TASK_START
 import com.ritense.valtimoplugins.cloudevent.domain.CloudEventPluginEvent
 import io.github.oshai.kotlinlogging.KotlinLogging
+import tools.jackson.core.JacksonException
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ContainerNode
+import tools.jackson.module.kotlin.convertValue
 
 @Plugin(
     key = "cloud-event",
@@ -87,7 +87,7 @@ class CloudEventPlugin(
     private fun parseJsonContainerOrNull(value: String): ContainerNode<*>? =
         try {
             objectMapper.readTree(value) as? ContainerNode<*>
-        } catch (_: JsonProcessingException) {
+        } catch (_: JacksonException) {
             null
         }
 

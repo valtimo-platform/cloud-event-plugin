@@ -16,10 +16,10 @@
 
 package com.ritense.valtimoplugins.cloudevent.plugin
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.ritense.outbox.OutboxService
 import com.ritense.plugin.PluginFactory
 import com.ritense.plugin.service.PluginService
+import tools.jackson.databind.ObjectMapper
 
 open class CloudEventPluginFactory(
     pluginService: PluginService,
