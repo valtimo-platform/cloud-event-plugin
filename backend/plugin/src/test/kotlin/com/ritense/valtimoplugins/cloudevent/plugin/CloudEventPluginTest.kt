@@ -16,7 +16,6 @@
 
 package com.ritense.valtimoplugins.cloudevent.plugin
 
-import com.fasterxml.jackson.databind.ObjectMapper
 import com.ritense.outbox.OutboxService
 import com.ritense.outbox.domain.BaseEvent
 import com.ritense.valtimoplugins.cloudevent.BaseTest
@@ -27,6 +26,7 @@ import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.atLeastOnce
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
+import tools.jackson.databind.ObjectMapper
 import java.util.function.Supplier
 
 class CloudEventPluginTest : BaseTest() {
