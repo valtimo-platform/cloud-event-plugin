@@ -16,8 +16,6 @@
 
 package com.ritense.valtimoplugins.cloudevent.listener
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import com.ritense.case.service.CaseDefinitionService
 import com.ritense.case_.domain.definition.CaseDefinition
 import com.ritense.document.domain.Document
@@ -35,6 +33,7 @@ import com.ritense.processdocument.service.ProcessDocumentAssociationService
 import com.ritense.processlink.domain.ActivityTypeWithEventName
 import com.ritense.processlink.repository.ValtimoPluginProcessLinkRepository
 import com.ritense.valtimo.contract.case_.CaseDefinitionId
+import com.ritense.valtimo.contract.json.LegacyJsonNodes
 import com.ritense.valtimo.service.ProcessPropertyService
 import com.ritense.valtimoplugins.cloudevent.BaseTest
 import com.ritense.valtimoplugins.cloudevent.repository.ProcessedCloudEventRepository
@@ -67,6 +66,8 @@ import org.operaton.bpm.model.bpmn.instance.Message
 import org.operaton.bpm.model.bpmn.instance.MessageEventDefinition
 import org.operaton.bpm.model.bpmn.instance.Process
 import org.semver4j.Semver
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.time.LocalDateTime
 import java.util.Optional
 import java.util.UUID
@@ -191,7 +192,7 @@ class CloudEventProcessLinkListenerTest : BaseTest() {
                 "cloudEventDate" to "2026-10-20T12:00",
                 "cloudEventResultType" to "zaak",
                 "cloudEventResultId" to "Z-1",
-                "cloudEventData" to result,
+                "cloudEventData" to LegacyJsonNodes.toJackson2(result),
             ),
         )
     }
