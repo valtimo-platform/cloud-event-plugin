@@ -4,7 +4,7 @@ Overzicht van wijzigingen per versie van de Cloud Event-plugin.
 
 ## 1.0.0
 
-Vereist Valtimo 13.57.0 of hoger. De plugin is bijgewerkt naar Spring Boot 4 en Jackson 3 en werkt daardoor niet
+Vereist Valtimo 13.58.0 of hoger. De plugin is bijgewerkt naar Spring Boot 4 en Jackson 3 en werkt daardoor niet
 meer met eerdere Valtimo-versies. Spring Cloud Stream is bijgewerkt naar 5.0.5.
 
 ## 0.1.7
