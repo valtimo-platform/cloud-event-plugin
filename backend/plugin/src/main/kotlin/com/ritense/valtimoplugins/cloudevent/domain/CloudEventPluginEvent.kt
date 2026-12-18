@@ -16,8 +16,8 @@
 
 package com.ritense.valtimoplugins.cloudevent.domain
 
-import com.fasterxml.jackson.databind.node.ContainerNode
 import com.ritense.outbox.domain.BaseEvent
+import tools.jackson.databind.node.ContainerNode
 
 class CloudEventPluginEvent(
     type: String,

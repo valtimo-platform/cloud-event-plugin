@@ -16,8 +16,6 @@
 
 package com.ritense.valtimoplugins.cloudevent.listener
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.ObjectNode
 import com.ritense.authorization.AuthorizationContext
 import com.ritense.document.domain.impl.JsonSchemaDocumentId
 import com.ritense.document.service.DocumentService
@@ -28,6 +26,7 @@ import com.ritense.processdocument.domain.impl.OperatonProcessInstanceId
 import com.ritense.processdocument.service.ProcessDocumentAssociationService
 import com.ritense.processlink.domain.ActivityTypeWithEventName
 import com.ritense.processlink.repository.ValtimoPluginProcessLinkRepository
+import com.ritense.valtimo.contract.json.LegacyJsonNodes
 import com.ritense.valtimoplugins.cloudevent.BaseIntegrationTest
 import com.ritense.valtimoplugins.cloudevent.domain.ProcessedCloudEvent
 import com.ritense.valtimoplugins.cloudevent.repository.ProcessedCloudEventRepository
@@ -44,6 +43,8 @@ import org.operaton.bpm.model.bpmn.Bpmn
 import org.operaton.bpm.model.bpmn.BpmnModelInstance
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 
 internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
@@ -153,7 +154,10 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
         val received = event(type = receivedType, result = objectMapper.createObjectNode().put("zaakId", "Z-1"))
         listener.handle(received)
         assertEquals(listOf("WaitForMessage"), runtimeService.getActiveActivityIds(processInstanceId))
-        assertEquals(received.result, runtimeService.getVariable(processInstanceId, "cloudEventData"))
+        assertEquals(
+            received.result,
+            LegacyJsonNodes.toJackson3(runtimeService.getVariable(processInstanceId, "cloudEventData")),
+        )
         assertEquals(received.id, runtimeService.getVariable(processInstanceId, "cloudEventId"))
         assertEquals(receivedType, runtimeService.getVariable(processInstanceId, "cloudEventType"))
 
@@ -387,11 +391,11 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
         val processInstanceId = runtimeService.startProcessInstanceById(processDefinitionId).id
 
         listener.handle(event(type = receivedType))
-        assertEquals(0, runtimeService.getActivityInstance(processInstanceId).getActivityInstances("Done").size)
+        assertEquals(0, runtimeService.getActivityInstance(processInstanceId)!!.getActivityInstances("Done").size)
 
         runAsynchronousContinuation(processInstanceId)
         listener.handle(event(type = receivedType))
-        assertEquals(1, runtimeService.getActivityInstance(processInstanceId).getActivityInstances("Done").size)
+        assertEquals(1, runtimeService.getActivityInstance(processInstanceId)!!.getActivityInstances("Done").size)
 
         runtimeService.deleteProcessInstance(processInstanceId, "test finished")
     }
@@ -419,7 +423,7 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
         listener.handle(event(type = receivedType))
         runAsynchronousContinuation(processInstanceId)
 
-        assertEquals(1, runtimeService.getActivityInstance(processInstanceId).getActivityInstances("Done").size)
+        assertEquals(1, runtimeService.getActivityInstance(processInstanceId)!!.getActivityInstances("Done").size)
         assertEquals(
             1,
             historyService
@@ -434,7 +438,7 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
     }
 
     private fun runAsynchronousContinuation(processInstanceId: String) {
-        val job = managementService.createJobQuery().processInstanceId(processInstanceId).singleResult()
+        val job = managementService.createJobQuery().processInstanceId(processInstanceId).singleResult()!!
         managementService.activateJobById(job.id)
         managementService.executeJob(job.id)
     }
@@ -487,7 +491,7 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
                 .createProcessDefinitionQuery()
                 .processDefinitionKey("cloud-event-it-case")
                 .latestVersion()
-                .singleResult()
+                .singleResult()!!
                 .id
         link(
             processDefinitionId,
@@ -504,7 +508,7 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
                 .createProcessInstanceQuery()
                 .processDefinitionId(processDefinitionId)
                 .variableValueEquals("cloudEventId", started.id)
-                .singleResult()
+                .singleResult()!!
         assertEquals(listOf("StartedByCloudEvent"), runtimeService.getActiveActivityIds(instance.id))
         AuthorizationContext.runWithoutAuthorization {
             val document =
@@ -599,7 +603,7 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
         return repositoryService
             .createProcessDefinitionQuery()
             .deploymentId(deployment.id)
-            .singleResult()
+            .singleResult()!!
             .id
     }
 

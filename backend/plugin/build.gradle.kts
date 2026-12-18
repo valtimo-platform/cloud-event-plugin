@@ -39,7 +39,7 @@ dependencies {
     compileOnly(kotlin("reflect"))
     compileOnly("org.springframework.boot:spring-boot-starter-data-jpa")
 
-    compileOnly("com.fasterxml.jackson.core:jackson-databind")
+    compileOnly("tools.jackson.core:jackson-databind")
     compileOnly("io.github.oshai:kotlin-logging:$kotlinLoggingVersion")
 
     // Testing

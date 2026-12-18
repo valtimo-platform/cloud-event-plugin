@@ -16,8 +16,6 @@
 
 package com.ritense.valtimoplugins.cloudevent.listener
 
-import com.fasterxml.jackson.databind.ObjectMapper
-import com.fasterxml.jackson.databind.node.JsonNodeFactory
 import com.ritense.authorization.AuthorizationContext
 import com.ritense.authorization.annotation.RunWithoutAuthorization
 import com.ritense.case.service.CaseDefinitionService
@@ -32,6 +30,7 @@ import com.ritense.processdocument.service.ProcessDefinitionCaseDefinitionServic
 import com.ritense.processdocument.service.ProcessDocumentAssociationService
 import com.ritense.processlink.domain.ActivityTypeWithEventName
 import com.ritense.processlink.repository.ValtimoPluginProcessLinkRepository
+import com.ritense.valtimo.contract.json.LegacyJsonNodes
 import com.ritense.valtimo.service.ProcessPropertyService
 import com.ritense.valtimoplugins.cloudevent.domain.ProcessedCloudEvent
 import com.ritense.valtimoplugins.cloudevent.domain.ReceiveCloudEventProperties
@@ -46,6 +45,8 @@ import org.operaton.bpm.model.bpmn.instance.Process
 import org.operaton.bpm.model.xml.instance.ModelElementInstance
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.node.JsonNodeFactory
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -435,7 +436,7 @@ open class CloudEventProcessLinkListener(
         event.date?.toString()?.let { variables["cloudEventDate"] = it }
         event.resultType?.let { variables["cloudEventResultType"] = it }
         event.resultId?.let { variables["cloudEventResultId"] = it }
-        event.result?.let { variables["cloudEventData"] = it }
+        event.result?.let { variables["cloudEventData"] = LegacyJsonNodes.toJackson2(it) }
         return variables
     }
 
