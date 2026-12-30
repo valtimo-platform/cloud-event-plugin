@@ -45,7 +45,7 @@ const cloudEventPluginSpecification: PluginSpecification = {
       resultIdTooltip: "Optionele identificatie van het resultaat. Ondersteunt value resolvers.",
       data: "Data",
       dataTooltip: "Optionele JSON data payload voor het CloudEvent. Ondersteunt value resolvers.",
-      receiveEventTypeTooltip: "Filter op het CloudEvent type. Leeg ontvangt alle events, ook die van Valtimo zelf; verplicht op een message start event.",
+      receiveEventTypeTooltip: "Filter op het CloudEvent type. Leeg ontvangt alle events, ook die van Valtimo zelf; verplicht op een message start event. Ondersteunt value resolvers (bijv. pv:eventType), behalve op een message start event.",
     },
     en: {
       title: "Cloud Event",
@@ -63,7 +63,7 @@ const cloudEventPluginSpecification: PluginSpecification = {
       resultIdTooltip: "Optional identifier of the result. Supports value resolvers.",
       data: "Data",
       dataTooltip: "Optional JSON data payload for the CloudEvent. Supports value resolvers.",
-      receiveEventTypeTooltip: "Filter on CloudEvent type. Empty receives all events, Valtimo's own included; required on a message start event.",
+      receiveEventTypeTooltip: "Filter on CloudEvent type. Empty receives all events, Valtimo's own included; required on a message start event. Supports value resolvers (e.g. pv:eventType), except on a message start event.",
     },
   },
 };

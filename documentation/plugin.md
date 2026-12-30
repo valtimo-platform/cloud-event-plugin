@@ -53,7 +53,24 @@ Receives a CloudEvent from the Valtimo inbox (RabbitMQ) and continues a waiting 
 
 | Property    | Description                                                                |
 |-------------|----------------------------------------------------------------------------|
-| `eventType` | Only process events matching this type. If empty, all events are accepted, including the events Valtimo publishes itself. Required on a Message Start Event: without it, every event, and the `DocumentCreated` event of each case it starts, would start another process. For the same reason, do not filter a Message Start Event on an event type the started process publishes itself. |
+| `eventType` | Only process events matching this type. If empty, all events are accepted, including the events Valtimo publishes itself. Required on a Message Start Event: without it, every event, and the `DocumentCreated` event of each case it starts, would start another process. For the same reason, do not filter a Message Start Event on an event type the started process publishes itself. Supports value resolvers, except on a Message Start Event: see [Continuing one process instance](#continuing-one-process-instance). |
+
+#### Continuing one process instance
+
+With a fixed `eventType`, an event continues every process instance that waits at the linked element. To continue only
+one of them, give each instance an event type of its own and filter on it with a value resolver:
+
+1. Before the process reaches the linked element, set a process variable to a unique event type, for instance with an
+   execution listener:
+   `${execution.setVariable("eventType", "com.example.order.approved.".concat(execution.businessKey))}`.
+2. Set the `eventType` of the receive action to `pv:eventType`.
+3. Have the other system send its event with exactly that type.
+
+The filter is resolved for each waiting process instance separately, and an event continues only the instances whose
+own value equals its type. An instance for which the value is missing, empty or cannot be resolved receives no event.
+Any value resolver works, but the filter is resolved for every waiting instance on every event in the inbox, so
+prefer `pv:` over a resolver that calls another system. On a Message Start Event there is no process instance yet, so
+there the filter is always compared as it is.
 
 ## Process variables
 
@@ -91,7 +108,8 @@ an event whose handling fails is not handled again.
 
 1. An incoming event arrives via the Valtimo inbox.
 2. All process links using the `receive-cloud-event` action are retrieved, and checked against their optional
-   `eventType` filter. A Message Start Event link without a filter matches nothing, and logs a warning once. An event that
+   `eventType` filter. A filter that is a value resolver is resolved for each process instance waiting at the link, and
+   only those whose value matches are continued. A Message Start Event link without a filter matches nothing, and logs a warning once. An event that
    matches no link is ignored and not recorded.
 3. The listener checks if the event ID has been processed before (deduplication). If not, the ID is recorded before
    any link acts on the event, so a concurrent delivery of the same event fails instead of acting a second time, and
@@ -129,7 +147,8 @@ starts, a synchronous service task after a receive task for instance, rolls back
 links did with it. Make the activity after a linked element asynchronous to keep its failures to itself.
 
 An event is not correlated to a particular process instance: it continues every instance that waits at a matching
-link, whatever its business key or `resultId`. Nor is it kept for later. An event that arrives before the process
+link, whatever its business key or `resultId`, unless the link's filter is
+[resolved per process instance](#continuing-one-process-instance). Nor is it kept for later. An event that arrives before the process
 reaches the linked element, or while it is parked on an asynchronous continuation in front of it, finds nothing to
 continue, and is not handled again.
 

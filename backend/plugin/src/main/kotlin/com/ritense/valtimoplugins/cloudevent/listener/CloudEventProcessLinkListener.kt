@@ -23,6 +23,7 @@ import com.ritense.document.domain.impl.request.NewDocumentRequest
 import com.ritense.document.service.DocumentService
 import com.ritense.inbox.ValtimoEvent
 import com.ritense.inbox.ValtimoEventHandler
+import com.ritense.outbox.OutboxContext
 import com.ritense.plugin.domain.PluginProcessLink
 import com.ritense.processdocument.domain.ProcessDefinitionId
 import com.ritense.processdocument.domain.impl.OperatonProcessInstanceId
@@ -31,10 +32,12 @@ import com.ritense.processdocument.service.ProcessDocumentAssociationService
 import com.ritense.processlink.domain.ActivityTypeWithEventName
 import com.ritense.processlink.repository.ValtimoPluginProcessLinkRepository
 import com.ritense.valtimo.contract.json.LegacyJsonNodes
+import com.ritense.valtimo.operaton.repository.OperatonExecutionRepository
 import com.ritense.valtimo.service.ProcessPropertyService
 import com.ritense.valtimoplugins.cloudevent.domain.ProcessedCloudEvent
 import com.ritense.valtimoplugins.cloudevent.domain.ReceiveCloudEventProperties
 import com.ritense.valtimoplugins.cloudevent.repository.ProcessedCloudEventRepository
+import com.ritense.valueresolver.ValueResolverService
 import io.github.oshai.kotlinlogging.KotlinLogging
 import org.operaton.bpm.engine.RepositoryService
 import org.operaton.bpm.engine.RuntimeService
@@ -43,8 +46,11 @@ import org.operaton.bpm.model.bpmn.instance.CatchEvent
 import org.operaton.bpm.model.bpmn.instance.MessageEventDefinition
 import org.operaton.bpm.model.bpmn.instance.Process
 import org.operaton.bpm.model.xml.instance.ModelElementInstance
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.TransactionDefinition
 import org.springframework.transaction.annotation.Propagation
 import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.JsonNodeFactory
 import java.util.UUID
@@ -61,7 +67,17 @@ open class CloudEventProcessLinkListener(
     private val caseDefinitionService: CaseDefinitionService,
     private val objectMapper: ObjectMapper,
     private val processedCloudEventRepository: ProcessedCloudEventRepository,
+    private val valueResolverService: ValueResolverService,
+    private val operatonExecutionRepository: OperatonExecutionRepository,
+    transactionManager: PlatformTransactionManager,
 ) : ValtimoEventHandler {
+    // On its own, so a value that fails to resolve cannot mark the event's transaction for rollback,
+    // and the entities read for it are not reused, out of date, by the processes the event continues.
+    private val resolveTransaction =
+        TransactionTemplate(transactionManager).apply {
+            propagationBehavior = TransactionDefinition.PROPAGATION_REQUIRES_NEW
+            isReadOnly = true
+        }
     private val linksWarnedAboutMissingFilter = ConcurrentHashMap.newKeySet<UUID>()
 
     @RunWithoutAuthorization
@@ -70,11 +86,11 @@ open class CloudEventProcessLinkListener(
         logger.debug { "Handling incoming cloud event with type '${event.type}'" }
 
         // Matched first: the inbox carries Valtimo's own events too, which need no deduplication.
-        val processLinks =
+        val matches =
             pluginProcessLinkRepository
                 .findByPluginActionDefinitionKey(ACTION_KEY)
-                .filter { matchesFilter(event, it) }
-        if (processLinks.isEmpty()) {
+                .mapNotNull { match(event, it) }
+        if (matches.isEmpty()) {
             logger.debug { "Cloud event '${event.id}' matched no receive-cloud-event process link" }
             return
         }
@@ -91,10 +107,10 @@ open class CloudEventProcessLinkListener(
         // What waits at each link is collected before any link acts: an execution this event moves
         // onto another linked activity, or a process it starts, must not receive the same event again.
         val linksWithWaits =
-            processLinks.map { processLink ->
+            matches.map { (processLink, matchedWaits) ->
                 when (processLink.activityType) {
                     ActivityTypeWithEventName.MESSAGE_START_EVENT_START -> processLink to null
-                    else -> processLink to findWaits(processLink)
+                    else -> processLink to (matchedWaits ?: findWaits(processLink))
                 }
             }
         linksWithWaits.forEach { (processLink, waits) ->
@@ -106,10 +122,16 @@ open class CloudEventProcessLinkListener(
         }
     }
 
-    private fun matchesFilter(
+    /** A link the event matches, with the waits it matches when the filter differs per process instance. */
+    private data class Match(
+        val processLink: PluginProcessLink,
+        val waits: List<Wait>?,
+    )
+
+    private fun match(
         event: ValtimoEvent,
         processLink: PluginProcessLink,
-    ): Boolean {
+    ): Match? {
         val filter =
             processLink.actionProperties
                 ?.let { objectMapper.treeToValue(it, ReceiveCloudEventProperties::class.java) }
@@ -126,19 +148,70 @@ open class CloudEventProcessLinkListener(
                         "event type filter"
                 }
             }
-            return false
+            return null
         }
-        return filter == null || filter == event.type
+        if (filter != null && isResolvedPerProcessInstance(filter, processLink)) {
+            return findWaits(processLink)
+                .filter { resolveFilter(filter, processLink, it) == event.type }
+                .takeUnless { it.isEmpty() }
+                ?.let { Match(processLink, it) }
+        }
+        return if (filter == null || filter == event.type) Match(processLink, null) else null
     }
+
+    /**
+     * True for a filter such as `pv:eventType`. A message start event has no process instance yet to
+     * resolve it for. An event type may be a URL, for which Valtimo has a resolver that returns the
+     * URL itself, but without its query parameters.
+     */
+    private fun isResolvedPerProcessInstance(
+        filter: String,
+        processLink: PluginProcessLink,
+    ): Boolean =
+        processLink.activityType != ActivityTypeWithEventName.MESSAGE_START_EVENT_START &&
+            filter.contains(':') &&
+            filter.substringBefore(':') !in URL_SCHEMES &&
+            valueResolverService.supportsValue(filter)
+
+    /**
+     * Null, which matches no event, when there is no value or it cannot be resolved. Not thrown: the
+     * filter is resolved for every event in the inbox, and one process instance would fail them all.
+     */
+    private fun resolveFilter(
+        filter: String,
+        processLink: PluginProcessLink,
+        wait: Wait,
+    ): String? =
+        try {
+            resolveTransaction.execute { status ->
+                status.setRollbackOnly()
+                OutboxContext.runWithSuppressedOutbox {
+                    operatonExecutionRepository
+                        .findById(wait.executionId)
+                        .orElse(null)
+                        ?.let { valueResolverService.resolveValues(wait.processInstanceId, it, listOf(filter))[filter] }
+                        ?.toString()
+                        ?.trim()
+                }
+            }
+        } catch (e: Exception) {
+            logger.warn(e) {
+                "Process instance '${wait.processInstanceId}' receives no cloud event at " +
+                    "'${processLink.activityId}': its event type filter '$filter' could not be resolved"
+            }
+            null
+        }
 
     /**
      * A wait is identified by what the engine keeps while it lasts, not by its execution, whose id
      * changes when a parallel branch ends and its sibling is pruned into the parent: the activity
-     * instance of a receive task, or the message subscription of a catch event.
+     * instance of a receive task, or the message subscription of a catch event. [executionId] is the
+     * execution at the time the wait was found, and only good for reading its variables then.
      */
     private data class Wait(
         val processInstanceId: String,
         val id: String,
+        val executionId: String,
     )
 
     /** Suspended process instances are left waiting: the engine refuses to continue them. */
@@ -161,7 +234,7 @@ open class CloudEventProcessLinkListener(
                             .processDefinitionId(processLink.processDefinitionId)
                             .active()
                             .count() > 0
-                    }.map { Wait(it.processInstanceId, it.id) }
+                    }.map { Wait(it.processInstanceId, it.id, it.executionId) }
 
             else ->
                 runtimeService
@@ -173,7 +246,9 @@ open class CloudEventProcessLinkListener(
                     .map { it.processInstanceId }
                     .distinct()
                     .flatMap { processInstanceId ->
-                        enteredReceiveTasks(processInstanceId, processLink).map { Wait(processInstanceId, it.id) }
+                        enteredReceiveTasks(processInstanceId, processLink).mapNotNull { receiveTask ->
+                            receiveTask.executionIds.firstOrNull()?.let { Wait(processInstanceId, receiveTask.id, it) }
+                        }
                     }
         }
 
@@ -466,5 +541,6 @@ open class CloudEventProcessLinkListener(
         private val logger = KotlinLogging.logger {}
         private const val ACTION_KEY = "receive-cloud-event"
         private const val MESSAGE_EVENT_TYPE = "message"
+        private val URL_SCHEMES = setOf("http", "https")
     }
 }

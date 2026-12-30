@@ -24,11 +24,13 @@ import com.ritense.processdocument.service.ProcessDefinitionCaseDefinitionServic
 import com.ritense.processdocument.service.ProcessDocumentAssociationService
 import com.ritense.processlink.repository.ValtimoPluginProcessLinkRepository
 import com.ritense.valtimo.contract.config.LiquibaseMasterChangeLogLocation
+import com.ritense.valtimo.operaton.repository.OperatonExecutionRepository
 import com.ritense.valtimo.service.ProcessPropertyService
 import com.ritense.valtimoplugins.cloudevent.domain.ProcessedCloudEvent
 import com.ritense.valtimoplugins.cloudevent.listener.CloudEventProcessLinkListener
 import com.ritense.valtimoplugins.cloudevent.plugin.CloudEventPluginFactory
 import com.ritense.valtimoplugins.cloudevent.repository.ProcessedCloudEventRepository
+import com.ritense.valueresolver.ValueResolverService
 import org.operaton.bpm.engine.RepositoryService
 import org.operaton.bpm.engine.RuntimeService
 import org.springframework.boot.autoconfigure.AutoConfiguration
@@ -39,6 +41,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.core.Ordered.HIGHEST_PRECEDENCE
 import org.springframework.core.annotation.Order
 import org.springframework.data.jpa.repository.config.EnableJpaRepositories
+import org.springframework.transaction.PlatformTransactionManager
 import tools.jackson.databind.ObjectMapper
 
 @AutoConfiguration
@@ -72,6 +75,9 @@ class CloudEventAutoConfiguration {
         caseDefinitionService: CaseDefinitionService,
         objectMapper: ObjectMapper,
         processedCloudEventRepository: ProcessedCloudEventRepository,
+        valueResolverService: ValueResolverService,
+        operatonExecutionRepository: OperatonExecutionRepository,
+        transactionManager: PlatformTransactionManager,
     ): CloudEventProcessLinkListener =
         CloudEventProcessLinkListener(
             pluginProcessLinkRepository,
@@ -84,6 +90,9 @@ class CloudEventAutoConfiguration {
             caseDefinitionService,
             objectMapper,
             processedCloudEventRepository,
+            valueResolverService,
+            operatonExecutionRepository,
+            transactionManager,
         )
 
     @Order(HIGHEST_PRECEDENCE + 34)

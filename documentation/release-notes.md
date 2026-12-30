@@ -2,6 +2,15 @@
 
 Overzicht van wijzigingen per versie van de Cloud Event-plugin.
 
+## 1.1.0
+
+Bij de actie 'Cloud Event ontvangen' kan het veld 'Event type' nu ook een waarde uit het proces bevatten, bijvoorbeeld
+`pv:eventType`. Een binnenkomend event zet dan alleen het proces voort waarvoor het bedoeld is, in plaats van alle
+processen die op dat moment op het event wachten.
+
+Dit werkt niet als de actie aan een startevent is gekoppeld: daar moet het event type nog steeds letterlijk worden
+ingevuld.
+
 ## 1.0.0
 
 Vereist Valtimo 13.58.0 of hoger. De plugin is bijgewerkt naar Spring Boot 4 en Jackson 3 en werkt daardoor niet

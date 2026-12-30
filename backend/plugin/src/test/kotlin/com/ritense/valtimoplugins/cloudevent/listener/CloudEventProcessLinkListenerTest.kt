@@ -34,9 +34,12 @@ import com.ritense.processlink.domain.ActivityTypeWithEventName
 import com.ritense.processlink.repository.ValtimoPluginProcessLinkRepository
 import com.ritense.valtimo.contract.case_.CaseDefinitionId
 import com.ritense.valtimo.contract.json.LegacyJsonNodes
+import com.ritense.valtimo.operaton.domain.OperatonExecution
+import com.ritense.valtimo.operaton.repository.OperatonExecutionRepository
 import com.ritense.valtimo.service.ProcessPropertyService
 import com.ritense.valtimoplugins.cloudevent.BaseTest
 import com.ritense.valtimoplugins.cloudevent.repository.ProcessedCloudEventRepository
+import com.ritense.valueresolver.ValueResolverService
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.kotlin.any
@@ -66,6 +69,8 @@ import org.operaton.bpm.model.bpmn.instance.Message
 import org.operaton.bpm.model.bpmn.instance.MessageEventDefinition
 import org.operaton.bpm.model.bpmn.instance.Process
 import org.semver4j.Semver
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.support.SimpleTransactionStatus
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ObjectNode
 import java.time.LocalDateTime
@@ -87,6 +92,8 @@ class CloudEventProcessLinkListenerTest : BaseTest() {
     private lateinit var processDocumentAssociationService: ProcessDocumentAssociationService
     private lateinit var caseDefinitionService: CaseDefinitionService
     private lateinit var processedCloudEventRepository: ProcessedCloudEventRepository
+    private lateinit var valueResolverService: ValueResolverService
+    private lateinit var operatonExecutionRepository: OperatonExecutionRepository
     private lateinit var listener: CloudEventProcessLinkListener
 
     @BeforeEach
@@ -100,6 +107,10 @@ class CloudEventProcessLinkListenerTest : BaseTest() {
         processDocumentAssociationService = mock()
         caseDefinitionService = mock()
         processedCloudEventRepository = mock()
+        valueResolverService = mock()
+        operatonExecutionRepository = mock()
+        val transactionManager = mock<PlatformTransactionManager>()
+        whenever(transactionManager.getTransaction(any())).thenReturn(SimpleTransactionStatus())
 
         listener =
             CloudEventProcessLinkListener(
@@ -113,6 +124,9 @@ class CloudEventProcessLinkListenerTest : BaseTest() {
                 caseDefinitionService,
                 ObjectMapper(),
                 processedCloudEventRepository,
+                valueResolverService,
+                operatonExecutionRepository,
+                transactionManager,
             )
     }
 
@@ -167,6 +181,60 @@ class CloudEventProcessLinkListenerTest : BaseTest() {
         listener.handle(event())
 
         verify(runtimeService).signal(eq(execution.id), any<Map<String, Any>>())
+    }
+
+    @Test
+    fun `should continue a wait whose resolved event type filter matches`() {
+        linked(receiveTask(eventTypeFilter = "pv:expectedType"))
+        val execution = givenWaitingExecution()
+        givenFilterResolvesTo("nl.example.zaak.created")
+
+        listener.handle(event())
+
+        verify(runtimeService).signal(eq(execution.id), any<Map<String, Any>>())
+    }
+
+    @Test
+    fun `should not continue a wait whose event type filter resolves to nothing or something else`() {
+        // Unlike an empty filter, a value that is missing or empty does not accept every event.
+        linked(receiveTask(eventTypeFilter = "pv:expectedType"))
+        givenWaitingExecution()
+
+        listOf(null, "", "nl.example.zaak.closed").forEach {
+            givenFilterResolvesTo(it)
+            listener.handle(event())
+        }
+
+        verify(processedCloudEventRepository, never()).saveAndFlush(any())
+        verify(runtimeService, never()).signal(any(), any<Map<String, Any>>())
+    }
+
+    @Test
+    fun `should skip a wait whose event type filter fails to resolve and still continue other links`() {
+        linked(
+            receiveTask(eventTypeFilter = "pv:expectedType"),
+            receiveTask(eventTypeFilter = "nl.example.zaak.created"),
+        )
+        val execution = givenWaitingExecution()
+        givenFilterResolvesTo(null)
+        whenever(valueResolverService.resolveValues(any<String>(), any(), any())).thenThrow(IllegalStateException())
+
+        listener.handle(event())
+
+        verify(runtimeService, times(1)).signal(eq(execution.id), any<Map<String, Any>>())
+    }
+
+    @Test
+    fun `should compare an event type filter that is a URL as it is`() {
+        val url = "https://example.nl/zaak?version=1"
+        linked(receiveTask(eventTypeFilter = url))
+        val execution = givenWaitingExecution()
+        whenever(valueResolverService.supportsValue(url)).thenReturn(true)
+
+        listener.handle(event(type = url))
+
+        verify(runtimeService).signal(eq(execution.id), any<Map<String, Any>>())
+        verify(valueResolverService, never()).resolveValues(any<String>(), any(), any())
     }
 
     @Test
@@ -408,6 +476,14 @@ class CloudEventProcessLinkListenerTest : BaseTest() {
         return execution
     }
 
+    private fun givenFilterResolvesTo(eventType: String?) {
+        whenever(valueResolverService.supportsValue("pv:expectedType")).thenReturn(true)
+        val execution = mock<OperatonExecution>()
+        whenever(operatonExecutionRepository.findById("execution-1")).thenReturn(Optional.of(execution))
+        whenever(valueResolverService.resolveValues("process-instance-1", execution, listOf("pv:expectedType")))
+            .thenReturn(mapOf("pv:expectedType" to eventType))
+    }
+
     private fun caseProcessStartEvent(): PluginProcessLink =
         link(ActivityTypeWithEventName.MESSAGE_START_EVENT_START, CASE_PROCESS_DEFINITION_ID, "nl.example.zaak.created")
             .also { givenStartableProcess(CASE_PROCESS_DEFINITION_ID) }
@@ -519,9 +595,10 @@ class CloudEventProcessLinkListenerTest : BaseTest() {
         resultType: String? = null,
         resultId: String? = null,
         result: ObjectNode? = null,
+        type: String = "nl.example.zaak.created",
     ) = ValtimoEvent(
         id = "event-1",
-        type = "nl.example.zaak.created",
+        type = type,
         date = date,
         userId = null,
         roles = null,

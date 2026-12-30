@@ -18,6 +18,7 @@ package com.ritense.valtimoplugins.cloudevent.listener
 
 import com.ritense.authorization.AuthorizationContext
 import com.ritense.document.domain.impl.JsonSchemaDocumentId
+import com.ritense.document.domain.impl.request.NewDocumentRequest
 import com.ritense.document.service.DocumentService
 import com.ritense.inbox.ValtimoEvent
 import com.ritense.plugin.domain.PluginProcessLink
@@ -35,6 +36,10 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import org.mockito.kotlin.argumentCaptor
+import org.mockito.kotlin.atLeastOnce
+import org.mockito.kotlin.clearInvocations
+import org.mockito.kotlin.verify
 import org.operaton.bpm.engine.HistoryService
 import org.operaton.bpm.engine.ManagementService
 import org.operaton.bpm.engine.RepositoryService
@@ -43,12 +48,14 @@ import org.operaton.bpm.model.bpmn.Bpmn
 import org.operaton.bpm.model.bpmn.BpmnModelInstance
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean
 import tools.jackson.databind.ObjectMapper
 import tools.jackson.databind.node.ObjectNode
 import java.util.UUID
 
 internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
-    @Autowired
+    // A spy, to see the events that reach it from the local outbox while it handles one.
+    @MockitoSpyBean
     lateinit var listener: CloudEventProcessLinkListener
 
     @Autowired
@@ -167,6 +174,105 @@ internal class CloudEventProcessLinkListenerIT : BaseIntegrationTest() {
         assertEquals(closed.id, runtimeService.getVariable(processInstanceId, "cloudEventId"))
 
         runtimeService.deleteProcessInstance(processInstanceId, "test finished")
+    }
+
+    @Test
+    fun `should continue only the process instance whose own variable holds the event type`() {
+        val key = "cloud-event-it-${UUID.randomUUID()}"
+        val processDefinitionId =
+            deploy(
+                Bpmn
+                    .createExecutableProcess(key)
+                    .operatonHistoryTimeToLive(1)
+                    .startEvent()
+                    .operatonExecutionListenerExpression(
+                        "end",
+                        "\${execution.setVariable('expectedType', '$receivedType.'.concat(execution.businessKey))}",
+                    ).receiveTask("WaitForEvent")
+                    .intermediateCatchEvent("WaitForMessage")
+                    .message("CloudEventIt$key")
+                    .receiveTask("Done")
+                    .endEvent()
+                    .done(),
+            )
+        val filter = "pv:expectedType"
+        link(processDefinitionId, "WaitForEvent", ActivityTypeWithEventName.RECEIVE_TASK_END, filter)
+        link(processDefinitionId, "WaitForMessage", ActivityTypeWithEventName.INTERMEDIATE_CATCH_EVENT_END, filter)
+        val (first, second) =
+            listOf("1", "2").map {
+                runtimeService.startProcessInstanceById(processDefinitionId, it).id
+            }
+        val withoutVariable = runtimeService.startProcessInstanceById(processDefinitionId, "3").id
+        runtimeService.removeVariable(withoutVariable, "expectedType")
+
+        listener.handle(event(type = receivedType))
+        assertEquals(listOf("WaitForEvent"), runtimeService.getActiveActivityIds(first))
+
+        listener.handle(event(type = "$receivedType.1"))
+        assertEquals(listOf("WaitForMessage"), runtimeService.getActiveActivityIds(first))
+        assertEquals(listOf("WaitForEvent"), runtimeService.getActiveActivityIds(second))
+
+        listener.handle(event(type = "$receivedType.2"))
+        assertEquals(listOf("WaitForMessage"), runtimeService.getActiveActivityIds(second))
+
+        listener.handle(event(type = "$receivedType.2"))
+        assertEquals(listOf("WaitForMessage"), runtimeService.getActiveActivityIds(first))
+        assertEquals(listOf("Done"), runtimeService.getActiveActivityIds(second))
+        assertEquals(listOf("WaitForEvent"), runtimeService.getActiveActivityIds(withoutVariable))
+
+        listOf(first, second, withoutVariable).forEach { runtimeService.deleteProcessInstance(it, "test finished") }
+    }
+
+    @Test
+    fun `should resolve a document filter without publishing that the document was viewed`() {
+        // A DocumentViewed event would reach the listener, which resolves the filter again, and so on.
+        val processDefinitionId =
+            deploy(
+                Bpmn
+                    .createExecutableProcess("cloud-event-it-${UUID.randomUUID()}")
+                    .operatonHistoryTimeToLive(1)
+                    .startEvent()
+                    .receiveTask("WaitForEvent")
+                    .receiveTask("Done")
+                    .endEvent()
+                    .done(),
+            )
+        link(processDefinitionId, "WaitForEvent", ActivityTypeWithEventName.RECEIVE_TASK_END, "doc:/expectedType")
+        val (matchingDocument, otherDocument) =
+            listOf("matching", "other").map { suffix ->
+                AuthorizationContext.runWithoutAuthorization {
+                    documentService
+                        .createDocument(
+                            NewDocumentRequest(
+                                "cloud-event-it",
+                                "cloud-event-it",
+                                "1.0.0",
+                                objectMapper.createObjectNode().put("expectedType", "$receivedType.$suffix"),
+                            ),
+                        ).resultingDocument()
+                        .orElseThrow()
+                        .id()
+                        .toString()
+                }
+            }
+        val matching = runtimeService.startProcessInstanceById(processDefinitionId, matchingDocument).id
+        val other = runtimeService.startProcessInstanceById(processDefinitionId, otherDocument).id
+        clearInvocations(listener)
+
+        listener.handle(event(type = "$receivedType.matching"))
+
+        assertEquals(listOf("Done"), runtimeService.getActiveActivityIds(matching))
+        assertEquals(listOf("WaitForEvent"), runtimeService.getActiveActivityIds(other))
+        // Only the instance the event continued views its document: Valtimo resolves the properties of the
+        // receive action it runs at the end of the receive task. Resolving the filters views none.
+        val viewed = argumentCaptor<ValtimoEvent>()
+        verify(listener, atLeastOnce()).handle(viewed.capture())
+        assertEquals(
+            listOf(matchingDocument),
+            viewed.allValues.filter { it.type == "com.ritense.valtimo.document.viewed" }.map { it.resultId },
+        )
+
+        listOf(matching, other).forEach { runtimeService.deleteProcessInstance(it, "test finished") }
     }
 
     @Test

@@ -1,7 +1,7 @@
 {
   "name": "@valtimo-plugins/cloud-event",
   "license": "EUPL-1.2",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "peerDependencies": {
     "@angular/common": "19.2.25",
     "@angular/core": "19.2.25"

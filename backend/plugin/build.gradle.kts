@@ -35,6 +35,7 @@ dependencies {
     compileOnly("com.ritense.valtimo:outbox")
     compileOnly("com.ritense.valtimo:plugin-valtimo")
     compileOnly("com.ritense.valtimo:process-document")
+    compileOnly("com.ritense.valtimo:value-resolver")
 
     compileOnly(kotlin("reflect"))
     compileOnly("org.springframework.boot:spring-boot-starter-data-jpa")
@@ -60,6 +61,7 @@ dependencies {
     testImplementation("com.ritense.valtimo:outbox")
     testImplementation("com.ritense.valtimo:plugin-valtimo")
     testImplementation("com.ritense.valtimo:process-document")
+    testImplementation("com.ritense.valtimo:value-resolver")
 
     testImplementation("org.mockito.kotlin:mockito-kotlin:$mockitoKotlinVersion")
 }
